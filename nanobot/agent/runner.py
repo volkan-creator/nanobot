@@ -175,6 +175,7 @@ class AgentRunSpec:
     events: EventSink = NO_EVENTS
     reply_target: tuple[str, str] | None = None
     turn_clock: TurnClock | None = None
+    silent_reply: str | None = None
 
 
 @dataclass(slots=True)
@@ -190,6 +191,7 @@ class AgentRunResult:
     tool_events: list[dict[str, str]] = field(default_factory=list)
     had_injections: bool = False
     reply_delivered: bool = False
+    silent_completion: bool = False
     pending_stream_content: str | None = None
     provider_state: ProviderConversationState | None = field(default=None, repr=False)
     summary_checkpoint: SessionSummaryCheckpoint | None = field(default=None, repr=False)
@@ -693,6 +695,19 @@ class AgentRunner:
                     continue
                 response, original_content, clean = recovered
 
+            silent = False
+            if (
+                spec.silent_reply is not None
+                and response.finish_reason == "stop"
+                and not response.has_tool_calls
+                and not recovered_text
+                and (clean or "").strip() == spec.silent_reply
+            ):
+                # Never checkpoint the marker. Failed checks still need a real answer.
+                clean = None
+                silent = not any(event.get("status") == "error" for event in session.tool_events)
+                has_answer = has_answer or silent
+
             if (
                 response.finish_reason == "length"
                 and session.length_recovery.attempts < _MAX_LENGTH_RECOVERIES
@@ -814,7 +829,9 @@ class AgentRunner:
             context.final_content = session.final_content
             context.stop_reason = session.stop_reason
             await hook.after_iteration(context)
-            return await session.build_result(response.finish_reason)
+            result = await session.build_result(response.finish_reason)
+            result.silent_completion = silent
+            return result
 
         await self._finalize_budget_exhausted(session)
         return await session.build_result()

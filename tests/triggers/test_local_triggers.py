@@ -310,7 +310,8 @@ async def test_trigger_processing_recovery_in_store_and_queue_start(tmp_path: Pa
             await task
 
     assert len(submitted) == 1
-    assert submitted[0].content == "Review PR #4591"
+    assert submitted[0].content.startswith("Review PR #4591\n\n")
+    assert "NO_NOTIFY" in submitted[0].content
     assert submitted[0].metadata["_local_trigger"]["trigger_id"] == runner_trigger.id
     assert restarted_runner_store.claim_deliveries() == []
 
@@ -387,7 +388,8 @@ async def test_local_trigger_queue_delivery_and_ack_lifecycle(tmp_path: Path) ->
     assert msg.channel == "websocket"
     assert msg.chat_id == "chat-1"
     assert msg.sender_id == "trigger"
-    assert msg.content == "Review PR #4502"
+    assert msg.content.startswith("Review PR #4502\n\n")
+    assert "NO_NOTIFY" in msg.content
     assert msg.session_key_override == "websocket:chat-1"
     assert msg.metadata[WEBUI_TURN_METADATA_KEY].startswith(f"trigger:{bound_trigger.id}:")
     assert msg.metadata[WEBUI_TURN_METADATA_KEY] != "old-turn"

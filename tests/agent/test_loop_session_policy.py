@@ -53,6 +53,77 @@ def _loop(tmp_path, responses: list[str], **kwargs) -> AgentLoop:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("trigger", "answer", "expected"), [
+    (True, " NO_NOTIFY\n", None),
+    (True, "Issue mentions NO_NOTIFY", "Issue mentions NO_NOTIFY"),
+    (False, "NO_NOTIFY", "NO_NOTIFY"),
+])
+async def test_only_local_triggers_can_finish_quietly(tmp_path, trigger, answer, expected):
+    loop = _loop(tmp_path, [answer])
+    key = "websocket:check"
+    msg = _message(key, "Check for updates")
+    if trigger:
+        msg.metadata["_local_trigger"] = {"trigger_id": "check", "delivery_id": "run"}
+    try:
+        session = await loop.sessions.state.get(key)
+        stream = AsyncMock()
+        result = await loop._process_message(msg, session=session, on_stream=stream)
+        if expected is None:
+            assert result is None
+            request = loop.runtime_resolver.runtime.provider.chat_stream_with_retry.await_args.kwargs
+            assert request.get("on_content_delta") is None
+            stream.assert_not_awaited()
+            assert "NO_NOTIFY" not in str(session.messages)
+        else:
+            assert result.content == expected
+            assert session.messages[-1]["content"] == expected
+    finally:
+        await loop.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool", ["read_file", "missing_check"])
+async def test_local_trigger_quiet_completion_requires_successful_tools(tmp_path, tool):
+    (tmp_path / "status.txt").write_text("unchanged", encoding="utf-8")
+    loop = _loop(tmp_path, [])
+    loop.runtime_resolver.runtime.provider.chat_stream_with_retry = AsyncMock(side_effect=[
+        LLMResponse(content=None, finish_reason="tool_calls", tool_calls=[ToolCallRequest(
+            id="check", name=tool, arguments={"path": "status.txt"},
+        )]),
+        LLMResponse(content="NO_NOTIFY"),
+    ])
+    key = "websocket:tools"
+    msg = _message(key, "Check status.txt")
+    msg.metadata["_local_trigger"] = {"trigger_id": "check", "delivery_id": "tools"}
+    try:
+        session = await loop.sessions.state.get(key)
+        result = await loop._process_message(msg, session=session)
+        assert "NO_NOTIFY" not in str(session.messages)
+        if tool == "read_file":
+            assert result is None
+        else:
+            assert result is not None
+            assert "NO_NOTIFY" not in result.content
+    finally:
+        await loop.aclose()
+
+
+@pytest.mark.asyncio
+async def test_blank_local_trigger_reply_still_retries(tmp_path):
+    loop = _loop(tmp_path, ["", "Check complete"])
+    key = "websocket:retry"
+    msg = _message(key, "Check for updates")
+    msg.metadata["_local_trigger"] = {"trigger_id": "check", "delivery_id": "retry"}
+    try:
+        session = await loop.sessions.state.get(key)
+        result = await loop._process_message(msg, session=session)
+        assert result.content == "Check complete"
+        assert loop.runtime_resolver.runtime.provider.chat_stream_with_retry.await_count == 2
+    finally:
+        await loop.aclose()
+
+
+@pytest.mark.asyncio
 async def test_transient_session_isolation_tools_and_file_access(tmp_path) -> None:
     case1 = tmp_path / "case_history_and_tools"
     case1.mkdir()

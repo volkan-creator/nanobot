@@ -15,7 +15,7 @@ from nanobot.bus.events import (
     OutboundMessage,
 )
 from nanobot.runtime_admission import RuntimeAdmission
-from nanobot.triggers.local_session_turns import LOCAL_TRIGGER_META
+from nanobot.triggers.local_session_turns import LOCAL_TRIGGER_META, NO_NOTIFY
 from nanobot.triggers.local_store import LocalTriggerStore
 from nanobot.triggers.local_types import LocalTrigger, TriggerDelivery
 
@@ -130,7 +130,10 @@ async def _deliver_delivery(
         channel=trigger.channel,
         sender_id=trigger.sender_id,
         chat_id=trigger.chat_id,
-        content=delivery.content,
+        content=(
+            f"{delivery.content}\n\nIf the task calls for silence and the check succeeded, "
+            f"reply with exactly {NO_NOTIFY} and nothing else. Always report failures."
+        ),
         metadata=_delivery_metadata(trigger, delivery),
         session_key_override=trigger.session_key,
     )

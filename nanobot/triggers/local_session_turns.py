@@ -6,6 +6,7 @@ from typing import Any, cast
 from nanobot.session.automation_spec import AUTOMATION_HISTORY_META
 
 LOCAL_TRIGGER_META = "_local_trigger"
+NO_NOTIFY = "NO_NOTIFY"
 
 
 def local_trigger(metadata: Mapping[str, Any]) -> dict[str, Any] | None:

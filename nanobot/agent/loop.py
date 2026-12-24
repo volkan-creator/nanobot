@@ -127,7 +127,7 @@ from nanobot.session.summary import (
     SessionSummary,
     SessionSummaryCheckpoint,
 )
-from nanobot.triggers.local_session_turns import local_trigger, local_trigger_history
+from nanobot.triggers.local_session_turns import NO_NOTIFY, local_trigger, local_trigger_history
 from nanobot.utils.cancellation import shield_and_drain, task_is_cancelling
 from nanobot.utils.document import reference_non_image_attachments
 from nanobot.utils.llm_runtime import LLMRuntime
@@ -1712,7 +1712,7 @@ class AgentLoop:
         ctx.execution_failure = result.terminal_failure
         ctx.failure_error_kind = result.failure_error_kind
         ctx.failure_message = result.error
-        ctx.suppress_response = result.reply_delivered
+        ctx.suppress_response = result.reply_delivered or result.silent_completion
         ctx.usage = result.usage
         ctx.delivery.record_usage(result.round_usages)
 
@@ -2003,9 +2003,11 @@ class AgentLoop:
                 consume=execution_scope.consume_inputs if execution_scope is not None else None,
                 turn_only=self.subagents.task_inbox(request_ctx),
             ) if pending_queue is not None else None
+            # A local check's reply must be classified before any part reaches the chat.
+            is_local_check = initial_message is not None and local_trigger(initial_message.metadata) is not None
             hook = build_agent_turn_hook(AgentTurnHookSpec(
                 events=events,
-                streaming=streaming,
+                streaming=streaming and not is_local_check,
                 channel=request_ctx.channel,
                 chat_id=request_ctx.chat_id,
                 message_id=request_ctx.message_id,
@@ -2029,6 +2031,7 @@ class AgentLoop:
                 )
             result = await self.runner.run(AgentRunSpec(
                 initial_messages=None,
+                silent_reply=NO_NOTIFY if is_local_check else None,
                 reply_target=(
                     (request_ctx.channel, request_ctx.chat_id)
                     if initial_message is not None and (
