@@ -371,6 +371,16 @@ def test_abbreviate_filesystem_paths() -> None:
     assert "nanobot" in win_result
 
 
+def test_abbreviate_path_bounds_long_filenames_and_hosts() -> None:
+    path = "/tmp/very-long-report.csv"
+    url = "https://long-subdomain.example.com/report.csv"
+    assert abbreviate_path(path, 11) == "\u2026report.csv"
+    assert abbreviate_path(url, 5) == "long\u2026"
+    for value in (path, url):
+        for limit in range(len(value) + 1):
+            assert len(abbreviate_path(value, limit)) <= limit
+
+
 def test_abbreviate_urls() -> None:
     for url in [
         "https://example.com/api",

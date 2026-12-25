@@ -6,6 +6,8 @@ from urllib.parse import urlparse
 
 
 def abbreviate_path(path: str, max_len: int = 40) -> str:
+    if max_len <= 0:
+        return ""
     if not path:
         return path
 
@@ -28,6 +30,10 @@ def abbreviate_path(path: str, max_len: int = 40) -> str:
         return normalized[:max_len - 1] + "\u2026"
 
     basename = parts[-1]
+    if len(basename) + 2 > max_len:
+        # Keep the extension even when there is no room for a directory.
+        return "\u2026" + basename[-(max_len - 1):] if max_len > 1 else "\u2026"
+
     budget = max_len - len(basename) - 3
 
     kept: list[str] = []
@@ -68,6 +74,8 @@ def _abbreviate_url(url: str, max_len: int = 40) -> str:
 
     budget = max_len - len(domain) - len(basename) - 4
     if budget < 0:
+        if len(domain) + 3 > max_len:
+            return domain[:max_len - 1] + "\u2026"
         trunc = max_len - len(domain) - 5
         return domain + "/\u2026/" + (basename[:trunc] if trunc > 0 else "")
 
