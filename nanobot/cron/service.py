@@ -301,13 +301,21 @@ class CronService:
 
         jobs_map = {job.id: job for job in store.jobs}
 
-        def _update(params: dict[str, Any]) -> None:
+        def _update(params: dict[str, Any], *, metadata_only: bool) -> None:
             j = CronJob.from_dict(params)
             _normalize_agent_turn_job(j)
             current = jobs_map.get(j.id)
             if current and j.payload.binding_version < current.payload.binding_version:
                 logger.warning("Cron: ignored stale update for moved job {}", j.id)
                 return
+            if metadata_only:
+                # A run can finish after the editor reads jobs.json.
+                if current is None:
+                    return
+                j.enabled = current.enabled
+                j.schedule = current.schedule
+                j.state = current.state
+                j.updated_at_ms = max(current.updated_at_ms, j.updated_at_ms)
             jobs_map[j.id] = j
 
         def _del(params: dict[str, Any]) -> None:
@@ -327,7 +335,10 @@ class CronService:
                         if action["action"] == "del":
                             _del(action.get("params", {}))
                         else:
-                            _update(action.get("params", {}))
+                            _update(
+                                action.get("params", {}),
+                                metadata_only=action.get("metadata_only") is True,
+                            )
                         changed = True
                     except Exception:
                         logger.exception("load action line error")
@@ -671,11 +682,16 @@ class CronService:
         self,
         action: Literal["add", "del", "update"],
         params: dict[str, Any],
+        *,
+        metadata_only: bool = False,
     ) -> None:
+        record: dict[str, Any] = {"action": action, "params": params}
+        if metadata_only:
+            record["metadata_only"] = True
         self.store_path.parent.mkdir(parents=True, exist_ok=True)
         with self._lock:
             with open(self._action_path, "a", encoding="utf-8") as f:
-                f.write(json.dumps({"action": action, "params": params}, ensure_ascii=False) + "\n")
+                f.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
     def change_binding(
@@ -954,7 +970,7 @@ class CronService:
             self._save_store()
             self._arm_timer()
         else:
-            self._append_action("update", asdict(job))
+            self._append_action("update", asdict(job), metadata_only=not schedule_changed)
 
         logger.info("Cron: updated job '{}' ({})", job.name, job.id)
         return job

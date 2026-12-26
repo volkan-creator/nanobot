@@ -899,6 +899,46 @@ async def test_running_service_external_disable_and_add_during_exec(tmp_path) ->
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("kind", "delete_after_run"), [("every", False), ("at", False), ("at", True)])
+async def test_external_edit_during_run_does_not_replay_occurrence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str, delete_after_run: bool,
+) -> None:
+    now = 1_900_000_000_000
+    monkeypatch.setattr("nanobot.cron.service._now_ms", lambda: now)
+    path = tmp_path / "cron" / "jobs.json"
+    calls: list[str] = []
+
+    async def execute(job: CronJob) -> None:
+        calls.append(job.id)
+        CronService(path).update_job(job.id, name="Renamed")
+
+    service = CronService(path, on_job=execute)
+    schedule = (
+        CronSchedule(kind="at", at_ms=now + 60_000)
+        if kind == "at"
+        else CronSchedule(kind="every", every_ms=60_000)
+    )
+    job = service.add_job(
+        "Report", schedule, "Send report", delete_after_run=delete_after_run, **_bound_chat(),
+    )
+    now += 60_000
+    for _ in range(2):
+        await service._on_timer()
+        await asyncio.gather(*service._checks.values())
+
+    assert calls == [job.id]
+    saved = CronService(path).get_job(job.id)
+    if delete_after_run:
+        assert saved is None
+    else:
+        assert saved is not None
+        assert saved.name == "Renamed"
+        assert len(saved.state.run_history) == 1
+        assert saved.enabled == (kind == "every")
+        assert saved.state.next_run_at_ms == (now + 60_000 if kind == "every" else None)
+
+
+@pytest.mark.asyncio
 async def test_external_mutations_preserve_history_and_concurrent_adds(tmp_path) -> None:
     hist_store = tmp_path / "ext_hist" / "cron" / "jobs.json"
     hist_service = CronService(hist_store, on_job=lambda _: asyncio.sleep(0))
